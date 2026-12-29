@@ -1,0 +1,6 @@
+{
+  "name": "Infernal Delver",
+  "description": "A demonic Dig Dug arcade video game where you excavate subterranean underworld labyrinths, purge hellish creatures with your brimstone harpoon, and survive volatile crumbling tunnels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,411 @@
+/**
+ * Infernal Delver - Demonic Dig Dug Arcade
+ * Core Application Component
+ */
+
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import { GameEngine } from './game/gameEngine.ts';
+import { GameRenderer } from './game/renderer.ts';
+import { CELL_SIZE, GRID_COLS, GRID_ROWS, Direction } from './game/types.ts';
+import { soundEngine } from './audio/soundEngine.ts';
+import { ArcadeHeader } from './components/ArcadeHeader.tsx';
+import { HudBar } from './components/HudBar.tsx';
+import { VirtualControls } from './components/VirtualControls.tsx';
+import { HowToPlayModal } from './components/HowToPlayModal.tsx';
+import { BestiaryModal } from './components/BestiaryModal.tsx';
+import { HighScoresModal } from './components/HighScoresModal.tsx';
+import { Flame, Play, RotateCcw, Skull, ShieldAlert } from 'lucide-react';
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const rendererRef = useRef<GameRenderer | null>(null);
+  const animFrameIdRef = useRef<number | null>(null);
+  const lastTimeRef = useRef<number>(performance.now());
+
+  // UI state for reactive HUD
+  const [, setTick] = useState(0);
+  const forceUpdate = useCallback(() => setTick((t) => t + 1), []);
+
+  // Modals & Options
+  const [isCrtEnabled, setIsCrtEnabled] = useState(true);
+  const [isVoiceEnabled, setIsVoiceEnabled] = useState(soundEngine.getVoiceOverEnabled());
+  const [isMuted, setIsMuted] = useState(false);
+  const [showHowToPlay, setShowHowToPlay] = useState(false);
+  const [showBestiary, setShowBestiary] = useState(false);
+  const [showHighScores, setShowHighScores] = useState(false);
+
+  // Initialize GameEngine once
+  if (!engineRef.current) {
+    engineRef.current = new GameEngine(forceUpdate);
+  }
+  const engine = engineRef.current;
+
+  // Initialize Renderer when canvas mounts & preload speech synthesis voices
+  useEffect(() => {
+    if (canvasRef.current && !rendererRef.current) {
+      rendererRef.current = new GameRenderer(canvasRef.current);
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      if (window.speechSynthesis.onvoiceschanged !== undefined) {
+        window.speechSynthesis.onvoiceschanged = () => {
+          window.speechSynthesis.getVoices();
+        };
+      }
+    }
+  }, []);
+
+  // Keyboard Event Listeners
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Prevent default scrolling for game keys
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
+        e.preventDefault();
+      }
+
+      if (e.key === 'v' || e.key === 'V') {
+        const next = soundEngine.toggleVoiceOver();
+        setIsVoiceEnabled(next);
+        return;
+      }
+
+      if (e.key === 'm' || e.key === 'M') {
+        const muted = soundEngine.toggleMute();
+        setIsMuted(muted);
+        return;
+      }
+
+      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+        if (engine.screen === 'PLAYING') {
+          engine.screen = 'PAUSED';
+          forceUpdate();
+        } else if (engine.screen === 'PAUSED') {
+          engine.screen = 'PLAYING';
+          forceUpdate();
+        }
+        return;
+      }
+
+      if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
+        if (e.key === 'Enter' || e.key === ' ') {
+          engine.startGame();
+          forceUpdate();
+          return;
+        }
+      }
+
+      if (engine.screen === 'PLAYING') {
+        // Directions
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          engine.handleDirectionInput('UP');
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          engine.handleDirectionInput('DOWN');
+        } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+          engine.handleDirectionInput('LEFT');
+        } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+          engine.handleDirectionInput('RIGHT');
+        }
+
+        // Fire / Lance & Pump
+        if (e.key === ' ' || e.key === 'z' || e.key === 'Z' || e.key === 'Enter') {
+          engine.handleFirePress();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [engine, forceUpdate]);
+
+  // Main 60FPS Game Loop
+  useEffect(() => {
+    let active = true;
+
+    const loop = (currentTime: number) => {
+      if (!active) return;
+
+      const dt = Math.min((currentTime - lastTimeRef.current) / 1000, 0.1);
+      lastTimeRef.current = currentTime;
+
+      // Update Engine
+      engine.update(dt);
+
+      // Render Frame
+      if (rendererRef.current) {
+        rendererRef.current.render(
+          engine.levelConfig,
+          engine.grid,
+          engine.player,
+          engine.demons,
+          engine.boulders,
+          engine.crumbles,
+          engine.tether,
+          engine.particles,
+          engine.floatingTexts,
+          engine.relic,
+          engine.screenShake
+        );
+      }
+
+      animFrameIdRef.current = requestAnimationFrame(loop);
+    };
+
+    lastTimeRef.current = performance.now();
+    animFrameIdRef.current = requestAnimationFrame(loop);
+
+    return () => {
+      active = false;
+      if (animFrameIdRef.current) {
+        cancelAnimationFrame(animFrameIdRef.current);
+      }
+    };
+  }, [engine]);
+
+  // Virtual control inputs
+  const handleVirtualDirection = (dir: Direction) => {
+    if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
+      engine.startGame();
+      forceUpdate();
+      return;
+    }
+    engine.handleDirectionInput(dir);
+  };
+
+  const handleVirtualFire = () => {
+    if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
+      engine.startGame();
+      forceUpdate();
+      return;
+    }
+    engine.handleFirePress();
+  };
+
+  const handleToggleMute = () => {
+    const muted = soundEngine.toggleMute();
+    setIsMuted(muted);
+  };
+
+  const handleToggleVoice = () => {
+    const next = soundEngine.toggleVoiceOver();
+    setIsVoiceEnabled(next);
+  };
+
+  const handleToggleCrt = () => {
+    setIsCrtEnabled(!isCrtEnabled);
+  };
+
+  const handleStartGame = () => {
+    engine.startGame();
+    forceUpdate();
+  };
+
+  const canvasWidth = GRID_COLS * CELL_SIZE; // 576px
+  const canvasHeight = GRID_ROWS * CELL_SIZE; // 648px
+
+  return (
+    <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans select-none">
+      {/* 1. Header adhering to Top Bar Contract */}
+      <ArcadeHeader
+        onOpenHowToPlay={() => setShowHowToPlay(true)}
+        onOpenBestiary={() => setShowBestiary(true)}
+        onOpenHighScores={() => setShowHighScores(true)}
+        isCrtEnabled={isCrtEnabled}
+        onToggleCrt={handleToggleCrt}
+        isVoiceEnabled={isVoiceEnabled}
+        onToggleVoice={handleToggleVoice}
+        isMuted={isMuted}
+        onToggleMute={handleToggleMute}
+        onStartGame={handleStartGame}
+        isPlaying={engine.screen === 'PLAYING'}
+      />
+
+      {/* 2. Main Game Arena & Cabinet Layout */}
+      <main className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 md:p-6">
+        <div className="w-full max-w-[580px] bg-stone-900 border-2 border-stone-800 rounded-lg overflow-hidden shadow-2xl flex flex-col">
+          {/* Arcade HUD Bar */}
+          <HudBar
+            score={engine.score}
+            highScore={engine.highScore}
+            lives={engine.player.lives}
+            levelConfig={engine.levelConfig}
+            levelNum={engine.levelNum}
+            crumbleTimer={engine.crumbleTimer}
+            surfaceRadiationTimer={engine.player.surfaceRadiationTimer}
+          />
+
+          {/* Canvas Wrapper with exact 1:1 Aspect Ratio */}
+          <div className="relative w-full aspect-square bg-black overflow-hidden flex items-center justify-center">
+            <canvas
+              ref={canvasRef}
+              width={canvasWidth}
+              height={canvasHeight}
+              className="w-full h-full block object-contain aspect-square"
+            />
+
+            {/* Optional CRT Retro Screen Filter */}
+            {isCrtEnabled && (
+              <div className="absolute inset-0 crt-effect crt-vignette pointer-events-none" />
+            )}
+
+            {/* --- Overlay: Title Screen --- */}
+            {engine.screen === 'TITLE' && (
+              <div className="absolute inset-0 bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
+                <div className="mb-2 p-3 bg-red-950/60 rounded-full border border-red-500 shadow-[0_0_20px_rgba(239,68,68,0.5)]">
+                  <Flame className="w-8 h-8 text-amber-400 animate-pulse" />
+                </div>
+
+                <h1 className="text-3xl sm:text-4xl font-extrabold font-serif text-red-500 tracking-wider uppercase mb-1 drop-shadow-[0_0_15px_rgba(239,68,68,0.6)]">
+                  Infernal Delver
+                </h1>
+                <p className="text-xs font-mono text-stone-400 tracking-widest mb-6">
+                  SUBTERRANEAN EXORCISM ARCHIVE
+                </p>
+
+                <div className="max-w-xs text-xs text-stone-300 leading-relaxed mb-8 space-y-2">
+                  <p>
+                    Excavate hellish labyrinths, purge demonic fiends with your brimstone harpoon, and escape crumbling volcanic ceilings.
+                  </p>
+                </div>
+
+                <button
+                  onClick={handleStartGame}
+                  className="px-6 py-3 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-sm font-bold tracking-widest rounded-md uppercase transition-all shadow-[0_0_25px_rgba(239,68,68,0.6)] active:scale-95 flex items-center gap-2 cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>START RUN</span>
+                </button>
+
+                <div className="mt-6 flex items-center gap-4 text-[11px] font-mono text-stone-500">
+                  <span>WASD / ARROWS : DIG</span>
+                  <span>·</span>
+                  <span>SPACE : PUMP</span>
+                </div>
+              </div>
+            )}
+
+            {/* --- Overlay: Paused --- */}
+            {engine.screen === 'PAUSED' && (
+              <div className="absolute inset-0 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
+                <h2 className="text-2xl font-bold font-serif text-stone-200 tracking-widest uppercase mb-4">
+                  DELVE PAUSED
+                </h2>
+                <button
+                  onClick={() => {
+                    engine.screen = 'PLAYING';
+                    forceUpdate();
+                  }}
+                  className="px-5 py-2.5 bg-stone-800 hover:bg-stone-700 text-stone-100 font-mono text-xs font-semibold rounded-md uppercase tracking-wider transition-all cursor-pointer"
+                >
+                  RESUME EXPEDITION
+                </button>
+              </div>
+            )}
+
+            {/* --- Overlay: Stage Clear --- */}
+            {engine.screen === 'STAGE_CLEAR' && (
+              <div className="absolute inset-0 bg-red-950/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
+                <div className="p-3 bg-amber-500/20 rounded-full border border-amber-400 mb-3 animate-bounce">
+                  <Flame className="w-7 h-7 text-amber-300" />
+                </div>
+                <h2 className="text-2xl font-bold font-serif text-amber-300 tracking-widest uppercase mb-1">
+                  DEPTH CLEANSED!
+                </h2>
+                <p className="text-xs font-mono text-stone-300 mb-4">
+                  {engine.levelConfig.name} PURGED
+                </p>
+                <div className="text-xs font-mono text-amber-400 font-bold tracking-wider animate-pulse">
+                  DESCENDING TO DEPTH {engine.levelNum + 1}...
+                </div>
+              </div>
+            )}
+
+            {/* --- Overlay: Game Over --- */}
+            {engine.screen === 'GAME_OVER' && (
+              <div className="absolute inset-0 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
+                <div className="p-3 bg-stone-900 rounded-full border border-red-800 mb-3">
+                  <Skull className="w-8 h-8 text-red-500" />
+                </div>
+                <h2 className="text-2xl font-bold font-serif text-red-600 tracking-widest uppercase mb-1">
+                  SOUL CONSUMED
+                </h2>
+                <p className="text-xs font-mono text-stone-400 mb-5">
+                  YOU PERISHED IN {engine.levelConfig.name.toUpperCase()}
+                </p>
+
+                <div className="bg-stone-950 border border-stone-800 rounded-md p-4 mb-6 max-w-xs w-full font-mono text-xs space-y-1.5">
+                  <div className="flex justify-between text-stone-400">
+                    <span>FINAL SCORE:</span>
+                    <span className="text-amber-400 font-bold tabular-nums">{engine.score}</span>
+                  </div>
+                  <div className="flex justify-between text-stone-400">
+                    <span>RECORD:</span>
+                    <span className="text-stone-200 font-bold tabular-nums">{engine.highScore}</span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleStartGame}
+                  className="px-6 py-2.5 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold tracking-widest rounded-md uppercase transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>DESCEND AGAIN</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Tactical Reminder bar */}
+          <div className="bg-stone-950 px-4 py-2 border-t border-stone-800 flex items-center justify-between text-[11px] text-stone-400 font-mono">
+            <span className="flex items-center gap-1.5 text-stone-300">
+              <ShieldAlert className="w-3.5 h-3.5 text-orange-400" />
+              <span>Crumbling ceiling tremor warning gives 2s to dodge!</span>
+            </span>
+            <span className="hidden sm:inline text-stone-500">V: Voice · M: Mute · P: Pause</span>
+          </div>
+
+          {/* Virtual Controls for Touch & Mobile */}
+          <VirtualControls
+            onDirection={handleVirtualDirection}
+            onFire={handleVirtualFire}
+          />
+        </div>
+      </main>
+
+      {/* 3. Footer */}
+      <footer className="px-6 py-4 border-t border-stone-900 bg-stone-950 text-center text-xs text-stone-400 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <p className="text-stone-400">
+          Infernal Delver · Demonic Dig Dug Subterranean Video Game
+        </p>
+        <div className="flex items-center gap-4 text-xs text-stone-400">
+          <button onClick={() => setShowHowToPlay(true)} className="hover:text-stone-200 cursor-pointer">
+            How to Play
+          </button>
+          <span>·</span>
+          <button onClick={() => setShowBestiary(true)} className="hover:text-stone-200 cursor-pointer">
+            Bestiary
+          </button>
+          <span>·</span>
+          <button onClick={() => setShowHighScores(true)} className="hover:text-stone-200 cursor-pointer">
+            High Scores
+          </button>
+        </div>
+      </footer>
+
+      {/* Modals */}
+      <HowToPlayModal
+        isOpen={showHowToPlay}
+        onClose={() => setShowHowToPlay(false)}
+      />
+      <BestiaryModal
+        isOpen={showBestiary}
+        onClose={() => setShowBestiary(false)}
+      />
+      <HighScoresModal
+        isOpen={showHighScores}
+        onClose={() => setShowHighScores(false)}
+        currentHighScore={engine.highScore}
+      />
+    </div>
+  );
+}
