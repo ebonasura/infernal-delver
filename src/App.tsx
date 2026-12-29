@@ -14,7 +14,9 @@ import { VirtualControls } from './components/VirtualControls.tsx';
 import { HowToPlayModal } from './components/HowToPlayModal.tsx';
 import { BestiaryModal } from './components/BestiaryModal.tsx';
 import { HighScoresModal } from './components/HighScoresModal.tsx';
-import { Flame, Play, RotateCcw, Skull, ShieldAlert } from 'lucide-react';
+import { getSavedPlayerName, updateRecordName } from './game/highScores.ts';
+import { fetchGlobalHighScores, submitGlobalHighScore } from './game/globalHighScores.ts';
+import { Flame, Play, RotateCcw, Skull, ShieldAlert, Trophy, Globe, Check } from 'lucide-react';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -34,6 +36,10 @@ export default function App() {
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showBestiary, setShowBestiary] = useState(false);
   const [showHighScores, setShowHighScores] = useState(false);
+  const [playerInitials, setPlayerInitials] = useState<string>(() => getSavedPlayerName());
+  const [globalSubmitStatus, setGlobalSubmitStatus] = useState<'idle' | 'submitting' | 'submitted' | 'error'>('idle');
+  const [globalSubmittedId, setGlobalSubmittedId] = useState<string | null>(null);
+  const [globalSubmitError, setGlobalSubmitError] = useState<string | null>(null);
 
   // Initialize GameEngine once
   if (!engineRef.current) {
@@ -54,11 +60,30 @@ export default function App() {
         };
       }
     }
+
+    // Load global top score once on startup so HUD HIGH reflects the all-time global record
+    fetchGlobalHighScores(1)
+      .then((records) => {
+        if (records.length > 0 && engineRef.current) {
+          engineRef.current.syncHighScore(records[0].score);
+        }
+      })
+      .catch(() => {
+        // Offline or unreachable — local high score remains active
+      });
   }, []);
 
   // Keyboard Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Allow typing in initials input without triggering game controls
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+        if (e.key === 'Enter') {
+          e.target.blur();
+        }
+        return;
+      }
+
       // Prevent default scrolling for game keys
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
         e.preventDefault();
@@ -87,8 +112,11 @@ export default function App() {
         return;
       }
 
-      if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
+      if ((engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') && !showHighScores) {
         if (e.key === 'Enter' || e.key === ' ') {
+          setGlobalSubmitStatus('idle');
+          setGlobalSubmittedId(null);
+          setGlobalSubmitError(null);
           engine.startGame();
           forceUpdate();
           return;
@@ -116,7 +144,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [engine, forceUpdate]);
+  }, [engine, forceUpdate, showHighScores]);
 
   // Main 60FPS Game Loop
   useEffect(() => {
@@ -165,8 +193,7 @@ export default function App() {
   // Virtual control inputs
   const handleVirtualDirection = (dir: Direction) => {
     if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
-      engine.startGame();
-      forceUpdate();
+      handleStartGame();
       return;
     }
     engine.handleDirectionInput(dir);
@@ -174,8 +201,7 @@ export default function App() {
 
   const handleVirtualFire = () => {
     if (engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') {
-      engine.startGame();
-      forceUpdate();
+      handleStartGame();
       return;
     }
     engine.handleFirePress();
@@ -196,9 +222,45 @@ export default function App() {
   };
 
   const handleStartGame = () => {
+    setGlobalSubmitStatus('idle');
+    setGlobalSubmittedId(null);
+    setGlobalSubmitError(null);
     engine.startGame();
     forceUpdate();
   };
+
+  const handleSubmitGlobalScore = async () => {
+    if (globalSubmitStatus === 'submitting' || globalSubmitStatus === 'submitted') return;
+    if (engine.score < 10) return;
+
+    setGlobalSubmitStatus('submitting');
+    setGlobalSubmitError(null);
+    try {
+      const created = await submitGlobalHighScore(playerInitials, engine.score, engine.levelNum);
+      setPlayerInitials(created.name);
+      if (engine.lastRunRecordId) {
+        updateRecordName(engine.lastRunRecordId, created.name);
+      }
+      engine.syncHighScore(created.score);
+      setGlobalSubmittedId(created.id ?? null);
+      setGlobalSubmitStatus('submitted');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Quota exceeded')) {
+        setGlobalSubmitError('Daily leaderboard quota reached. Try again tomorrow.');
+      } else {
+        setGlobalSubmitError('Could not post globally right now. Your score is still saved locally.');
+      }
+      setGlobalSubmitStatus('error');
+    }
+  };
+
+  const handleGlobalTopScore = useCallback(
+    (score: number) => {
+      engine.syncHighScore(score);
+    },
+    [engine]
+  );
 
   const canvasWidth = GRID_COLS * CELL_SIZE; // 576px
   const canvasHeight = GRID_ROWS * CELL_SIZE; // 648px
@@ -329,28 +391,106 @@ export default function App() {
                 <h2 className="text-2xl font-bold font-serif text-red-600 tracking-widest uppercase mb-1">
                   SOUL CONSUMED
                 </h2>
-                <p className="text-xs font-mono text-stone-400 mb-5">
+                <p className="text-xs font-mono text-stone-400 mb-3">
                   YOU PERISHED IN {engine.levelConfig.name.toUpperCase()}
                 </p>
 
-                <div className="bg-stone-950 border border-stone-800 rounded-md p-4 mb-6 max-w-xs w-full font-mono text-xs space-y-1.5">
+                {engine.isNewHighScore && engine.score > 0 && (
+                  <div className="mb-3 flex items-center gap-1.5 text-amber-300 font-mono text-xs font-bold tracking-widest uppercase animate-pulse">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>NEW HIGH SCORE!</span>
+                  </div>
+                )}
+
+                <div className="bg-stone-950 border border-stone-800 rounded-md p-4 mb-4 max-w-xs w-full font-mono text-xs space-y-2">
                   <div className="flex justify-between text-stone-400">
                     <span>FINAL SCORE:</span>
-                    <span className="text-amber-400 font-bold tabular-nums">{engine.score}</span>
+                    <span className="text-amber-400 font-bold tabular-nums">
+                      {engine.score.toLocaleString()}
+                    </span>
                   </div>
                   <div className="flex justify-between text-stone-400">
                     <span>RECORD:</span>
-                    <span className="text-stone-200 font-bold tabular-nums">{engine.highScore}</span>
+                    <span className="text-stone-200 font-bold tabular-nums">
+                      {engine.highScore.toLocaleString()}
+                    </span>
                   </div>
+
+                  {(engine.lastRunRecordId || engine.score >= 10) && (
+                    <div className="pt-2 mt-2 border-t border-stone-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="sinner-tag" className="text-stone-400 text-[11px]">
+                          SINNER TAG:
+                        </label>
+                        <input
+                          id="sinner-tag"
+                          type="text"
+                          maxLength={6}
+                          disabled={globalSubmitStatus === 'submitted' || globalSubmitStatus === 'submitting'}
+                          value={playerInitials}
+                          onChange={(e) => {
+                            const next = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+                            setPlayerInitials(next);
+                            if (engine.lastRunRecordId) {
+                              updateRecordName(engine.lastRunRecordId, next);
+                            }
+                          }}
+                          placeholder="DELVER"
+                          className="w-24 bg-stone-900 border border-stone-700 focus:border-amber-500 disabled:opacity-60 rounded px-2 py-1 text-right text-amber-300 font-mono font-bold tracking-widest uppercase outline-none"
+                        />
+                      </div>
+
+                      {engine.score >= 10 && (
+                        <button
+                          onClick={handleSubmitGlobalScore}
+                          disabled={globalSubmitStatus === 'submitting' || globalSubmitStatus === 'submitted'}
+                          className={`w-full py-1.5 px-3 rounded text-[11px] font-mono font-bold tracking-wider uppercase flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                            globalSubmitStatus === 'submitted'
+                              ? 'bg-emerald-950/70 border border-emerald-700 text-emerald-300 cursor-default'
+                              : 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-600/70 text-amber-300'
+                          }`}
+                        >
+                          {globalSubmitStatus === 'submitted' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>POSTED TO GLOBAL HALL</span>
+                            </>
+                          ) : globalSubmitStatus === 'submitting' ? (
+                            <span>POSTING...</span>
+                          ) : (
+                            <>
+                              <Globe className="w-3.5 h-3.5" />
+                              <span>POST TO GLOBAL HALL</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {globalSubmitError && (
+                        <p className="text-[11px] font-sans text-red-400 text-left">
+                          {globalSubmitError}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <button
-                  onClick={handleStartGame}
-                  className="px-6 py-2.5 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold tracking-widest rounded-md uppercase transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>DESCEND AGAIN</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleStartGame}
+                    className="px-6 py-2.5 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold tracking-widest rounded-md uppercase transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span>DESCEND AGAIN</span>
+                  </button>
+                  <button
+                    onClick={() => setShowHighScores(true)}
+                    className="px-4 py-2.5 bg-stone-800 hover:bg-stone-700 text-amber-300 font-mono text-xs font-semibold tracking-wider rounded-md uppercase transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>SCORES</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -405,6 +545,10 @@ export default function App() {
         isOpen={showHighScores}
         onClose={() => setShowHighScores(false)}
         currentHighScore={engine.highScore}
+        highlightRecordId={engine.lastRunRecordId}
+        highlightGlobalId={globalSubmittedId}
+        onResetRecords={() => engine.resetHighScores()}
+        onGlobalTopScore={handleGlobalTopScore}
       />
     </div>
   );

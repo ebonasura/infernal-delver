@@ -1,0 +1,63 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprint: HighScore ---
+    function isValidHighScore(data) {
+      return data.keys().hasAll(['name', 'score', 'level', 'date', 'createdAt'])
+        && data.keys().hasOnly(['name', 'score', 'level', 'date', 'createdAt'])
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 6
+        && data.name.matches('^[A-Z0-9]{1,6}$')
+        && data.score is int
+        && data.score >= 10
+        && data.score <= 9999999
+        && data.level is int
+        && data.level >= 1
+        && data.level <= 999
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt == request.time;
+    }
+
+    // --- Collection: /highScores/{scoreId} ---
+    // Publicly readable global Hall of Sinners with bounded queries;
+    // append-only validated open-initials creation; strictly immutable (no update/delete).
+    match /highScores/{scoreId} {
+      allow get: if isValidId(scoreId)
+        && existing().score is int
+        && existing().score > 0;
+
+      allow list: if existing().score > 0
+        && request.query.limit is int
+        && request.query.limit <= 25;
+
+      allow create: if isValidId(scoreId)
+        && isValidHighScore(incoming());
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

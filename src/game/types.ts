@@ -154,6 +154,7 @@ export type GameScreen =
   | 'HIGHSCORES';
 
 export interface HighScoreRecord {
+  id?: string;
   name: string;
   score: number;
   level: number;

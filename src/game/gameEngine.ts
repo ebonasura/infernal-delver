@@ -21,6 +21,12 @@ import {
 } from './types.ts';
 import { LevelConfig, getLevelConfig, generateLevelLayout } from './levels.ts';
 import { soundEngine } from '../audio/soundEngine.ts';
+import {
+  loadBestScore,
+  saveBestScore,
+  recordRun,
+  resetAllHighScores,
+} from './highScores.ts';
 
 export class GameEngine {
   public levelNum: number = 1;
@@ -37,7 +43,10 @@ export class GameEngine {
   public droppedBouldersCount: number = 0;
 
   public score: number = 0;
-  public highScore: number = 10000;
+  public highScore: number = 0;
+  public lastRunRecordId: string | null = null;
+  public isNewHighScore: boolean = false;
+  private runStartHighScore: number = 0;
   public screen: GameScreen = 'TITLE';
   public screenShake: number = 0;
   public crumbleTimer: number = 0;
@@ -55,24 +64,38 @@ export class GameEngine {
   }
 
   private loadHighScore() {
-    try {
-      const saved = localStorage.getItem('infernal_delver_highscore');
-      if (saved) {
-        this.highScore = parseInt(saved, 10) || 10000;
-      }
-    } catch {
-      // Ignore localStorage unavailable
-    }
+    this.highScore = loadBestScore();
+    this.runStartHighScore = this.highScore;
   }
 
-  private saveHighScore() {
-    try {
-      if (this.score > this.highScore) {
-        this.highScore = this.score;
-        localStorage.setItem('infernal_delver_highscore', this.highScore.toString());
+  private addScore(points: number) {
+    if (points <= 0) return;
+    this.score += points;
+    if (this.score > this.highScore) {
+      this.highScore = saveBestScore(this.score);
+      if (this.score > this.runStartHighScore) {
+        this.isNewHighScore = true;
       }
-    } catch {
-      // Ignore
+    }
+    this.onStateChange();
+  }
+
+  public resetHighScores() {
+    resetAllHighScores();
+    this.highScore = 0;
+    this.runStartHighScore = 0;
+    this.lastRunRecordId = null;
+    this.isNewHighScore = false;
+    this.onStateChange();
+  }
+
+  public syncHighScore(globalBest: number) {
+    if (globalBest > this.highScore) {
+      this.highScore = Math.floor(globalBest);
+      if (this.screen !== 'PLAYING') {
+        this.runStartHighScore = this.highScore;
+      }
+      this.onStateChange();
     }
   }
 
@@ -114,6 +137,10 @@ export class GameEngine {
 
   public startGame() {
     this.score = 0;
+    this.highScore = loadBestScore();
+    this.runStartHighScore = this.highScore;
+    this.lastRunRecordId = null;
+    this.isNewHighScore = false;
     this.player.lives = 3;
     this.initLevel(1);
     this.screen = 'PLAYING';
@@ -303,7 +330,9 @@ export class GameEngine {
         } else {
           this.screen = 'GAME_OVER';
           soundEngine.stopBgm();
-          this.saveHighScore();
+          const result = recordRun(this.score, this.levelNum);
+          this.lastRunRecordId = result.recordId;
+          this.highScore = Math.max(this.highScore, loadBestScore());
           this.onStateChange();
         }
       }
@@ -999,8 +1028,7 @@ export class GameEngine {
       points = 1500; // Cave-in lure bonus!
     }
 
-    this.score += points;
-    this.saveHighScore();
+    this.addScore(points);
 
     // Spawn score popup
     const popupText = reason === 'CRUMBLED' ? `CAVE-IN! +${points}` : reason === 'SQUASHED' && multiplier > 1 ? `COMBO! +${points}` : `+${points}`;
@@ -1049,8 +1077,7 @@ export class GameEngine {
     const pRow = Math.round(this.player.y);
 
     if (pCol === this.relic.col && pRow === this.relic.row) {
-      this.score += this.relic.points;
-      this.saveHighScore();
+      this.addScore(this.relic.points);
       soundEngine.playRelicBonus();
 
       this.addFloatingText(
@@ -1104,6 +1131,7 @@ export class GameEngine {
       30,
       'ember'
     );
+    this.onStateChange();
   }
 
   private respawnPlayer() {
@@ -1117,6 +1145,7 @@ export class GameEngine {
     this.player.deathReason = '';
     this.player.surfaceRadiationTimer = 5.0;
     this.player.maxRadiationTimer = 5.0;
+    this.onStateChange();
   }
 
   // --- Stage Clear Progression ---
