@@ -40,12 +40,27 @@ export default function App() {
   const [globalSubmitStatus, setGlobalSubmitStatus] = useState<'idle' | 'submitting' | 'submitted' | 'error'>('idle');
   const [globalSubmittedId, setGlobalSubmittedId] = useState<string | null>(null);
   const [globalSubmitError, setGlobalSubmitError] = useState<string | null>(null);
+  const initialsInputRef = useRef<HTMLInputElement | null>(null);
 
   // Initialize GameEngine once
   if (!engineRef.current) {
     engineRef.current = new GameEngine(forceUpdate);
   }
   const engine = engineRef.current;
+  const currentScreen = engine.screen;
+  const awaitingInitials =
+    currentScreen === 'GAME_OVER' && engine.score >= 10 && globalSubmitStatus !== 'submitted';
+
+  // Auto-focus initials input shortly after Game Over appears
+  useEffect(() => {
+    if (awaitingInitials && !showHighScores) {
+      const timer = window.setTimeout(() => {
+        initialsInputRef.current?.focus();
+        initialsInputRef.current?.select();
+      }, 200);
+      return () => window.clearTimeout(timer);
+    }
+  }, [awaitingInitials, showHighScores]);
 
   // Initialize Renderer when canvas mounts & preload speech synthesis voices
   useEffect(() => {
@@ -76,11 +91,8 @@ export default function App() {
   // Keyboard Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Allow typing in initials input without triggering game controls
+      // Allow typing and pressing Enter to submit inside the initials form without triggering game controls
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        if (e.key === 'Enter') {
-          e.target.blur();
-        }
         return;
       }
 
@@ -113,6 +125,10 @@ export default function App() {
       }
 
       if ((engine.screen === 'TITLE' || engine.screen === 'GAME_OVER') && !showHighScores) {
+        // Prevent accidental Space/Enter restart before player can enter initials on Game Over
+        if (engine.screen === 'GAME_OVER' && awaitingInitials) {
+          return;
+        }
         if (e.key === 'Enter' || e.key === ' ') {
           setGlobalSubmitStatus('idle');
           setGlobalSubmittedId(null);
@@ -144,7 +160,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [engine, forceUpdate, showHighScores]);
+  }, [engine, forceUpdate, showHighScores, awaitingInitials]);
 
   // Main 60FPS Game Loop
   useEffect(() => {
@@ -384,25 +400,25 @@ export default function App() {
 
             {/* --- Overlay: Game Over --- */}
             {engine.screen === 'GAME_OVER' && (
-              <div className="absolute inset-0 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
-                <div className="p-3 bg-stone-900 rounded-full border border-red-800 mb-3">
-                  <Skull className="w-8 h-8 text-red-500" />
+              <div className="absolute inset-0 bg-black/92 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6 text-center z-25 overflow-y-auto">
+                <div className="p-2.5 bg-stone-900 rounded-full border border-red-800 mb-2 shrink-0">
+                  <Skull className="w-7 h-7 text-red-500" />
                 </div>
-                <h2 className="text-2xl font-bold font-serif text-red-600 tracking-widest uppercase mb-1">
+                <h2 className="text-xl sm:text-2xl font-bold font-serif text-red-600 tracking-widest uppercase mb-0.5">
                   SOUL CONSUMED
                 </h2>
-                <p className="text-xs font-mono text-stone-400 mb-3">
+                <p className="text-[11px] font-mono text-stone-400 mb-2">
                   YOU PERISHED IN {engine.levelConfig.name.toUpperCase()}
                 </p>
 
                 {engine.isNewHighScore && engine.score > 0 && (
-                  <div className="mb-3 flex items-center gap-1.5 text-amber-300 font-mono text-xs font-bold tracking-widest uppercase animate-pulse">
+                  <div className="mb-2 flex items-center gap-1.5 text-amber-300 font-mono text-xs font-bold tracking-widest uppercase animate-pulse">
                     <Trophy className="w-3.5 h-3.5" />
                     <span>NEW HIGH SCORE!</span>
                   </div>
                 )}
 
-                <div className="bg-stone-950 border border-stone-800 rounded-md p-4 mb-4 max-w-xs w-full font-mono text-xs space-y-2">
+                <div className="bg-stone-950 border border-stone-800 rounded-md p-3.5 mb-3 max-w-xs w-full font-mono text-xs space-y-2 shrink-0">
                   <div className="flex justify-between text-stone-400">
                     <span>FINAL SCORE:</span>
                     <span className="text-amber-400 font-bold tabular-nums">
@@ -417,75 +433,83 @@ export default function App() {
                   </div>
 
                   {(engine.lastRunRecordId || engine.score >= 10) && (
-                    <div className="pt-2 mt-2 border-t border-stone-800 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label htmlFor="sinner-tag" className="text-stone-400 text-[11px]">
-                          SINNER TAG:
-                        </label>
-                        <input
-                          id="sinner-tag"
-                          type="text"
-                          maxLength={6}
-                          disabled={globalSubmitStatus === 'submitted' || globalSubmitStatus === 'submitting'}
-                          value={playerInitials}
-                          onChange={(e) => {
-                            const next = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-                            setPlayerInitials(next);
-                            if (engine.lastRunRecordId) {
-                              updateRecordName(engine.lastRunRecordId, next);
-                            }
-                          }}
-                          placeholder="DELVER"
-                          className="w-24 bg-stone-900 border border-stone-700 focus:border-amber-500 disabled:opacity-60 rounded px-2 py-1 text-right text-amber-300 font-mono font-bold tracking-widest uppercase outline-none"
-                        />
-                      </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleSubmitGlobalScore();
+                      }}
+                      className="pt-2.5 mt-2 border-t border-stone-800 space-y-2.5"
+                    >
+                      <label
+                        htmlFor="sinner-tag"
+                        className="block text-amber-300 text-[11px] font-bold tracking-wider uppercase"
+                      >
+                        ENTER YOUR INITIALS
+                      </label>
+                      <input
+                        ref={initialsInputRef}
+                        id="sinner-tag"
+                        type="text"
+                        maxLength={6}
+                        disabled={globalSubmitStatus === 'submitted' || globalSubmitStatus === 'submitting'}
+                        value={playerInitials}
+                        onChange={(e) => {
+                          const next = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+                          setPlayerInitials(next);
+                          if (engine.lastRunRecordId) {
+                            updateRecordName(engine.lastRunRecordId, next);
+                          }
+                        }}
+                        placeholder="AAA"
+                        className="w-full bg-stone-900 border-2 border-amber-500/80 focus:border-amber-400 disabled:border-stone-700 disabled:opacity-60 rounded px-3 py-1.5 text-center text-base text-amber-200 font-mono font-bold tracking-[0.35em] uppercase outline-none"
+                      />
 
                       {engine.score >= 10 && (
                         <button
-                          onClick={handleSubmitGlobalScore}
+                          type="submit"
                           disabled={globalSubmitStatus === 'submitting' || globalSubmitStatus === 'submitted'}
-                          className={`w-full py-1.5 px-3 rounded text-[11px] font-mono font-bold tracking-wider uppercase flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          className={`w-full py-2 px-3 rounded text-xs font-mono font-bold tracking-wider uppercase flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
                             globalSubmitStatus === 'submitted'
-                              ? 'bg-emerald-950/70 border border-emerald-700 text-emerald-300 cursor-default'
-                              : 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-600/70 text-amber-300'
+                              ? 'bg-emerald-950/70 border border-emerald-600 text-emerald-300 cursor-default'
+                              : 'bg-amber-500 hover:bg-amber-400 text-stone-950 shadow-md'
                           }`}
                         >
                           {globalSubmitStatus === 'submitted' ? (
                             <>
-                              <Check className="w-3.5 h-3.5" />
-                              <span>POSTED TO GLOBAL HALL</span>
+                              <Check className="w-4 h-4" />
+                              <span>SAVED TO GLOBAL HALL</span>
                             </>
                           ) : globalSubmitStatus === 'submitting' ? (
-                            <span>POSTING...</span>
+                            <span>SAVING SCORE...</span>
                           ) : (
                             <>
-                              <Globe className="w-3.5 h-3.5" />
-                              <span>POST TO GLOBAL HALL</span>
+                              <Globe className="w-4 h-4" />
+                              <span>SAVE INITIALS &amp; POST</span>
                             </>
                           )}
                         </button>
                       )}
 
                       {globalSubmitError && (
-                        <p className="text-[11px] font-sans text-red-400 text-left">
+                        <p className="text-[11px] font-sans text-red-400 text-center">
                           {globalSubmitError}
                         </p>
                       )}
-                    </div>
+                    </form>
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 shrink-0">
                   <button
                     onClick={handleStartGame}
-                    className="px-6 py-2.5 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold tracking-widest rounded-md uppercase transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
+                    className="px-5 py-2 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold tracking-widest rounded-md uppercase transition-all shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4" />
                     <span>DESCEND AGAIN</span>
                   </button>
                   <button
                     onClick={() => setShowHighScores(true)}
-                    className="px-4 py-2.5 bg-stone-800 hover:bg-stone-700 text-amber-300 font-mono text-xs font-semibold tracking-wider rounded-md uppercase transition-all flex items-center gap-1.5 cursor-pointer"
+                    className="px-4 py-2 bg-stone-800 hover:bg-stone-700 text-amber-300 font-mono text-xs font-semibold tracking-wider rounded-md uppercase transition-all flex items-center gap-1.5 cursor-pointer"
                   >
                     <Trophy className="w-3.5 h-3.5" />
                     <span>SCORES</span>
