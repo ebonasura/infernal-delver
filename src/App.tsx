@@ -16,7 +16,8 @@ import { BestiaryModal } from './components/BestiaryModal.tsx';
 import { HighScoresModal } from './components/HighScoresModal.tsx';
 import { getSavedPlayerName, updateRecordName } from './game/highScores.ts';
 import { fetchGlobalHighScores, submitGlobalHighScore } from './game/globalHighScores.ts';
-import { Flame, Play, RotateCcw, Skull, ShieldAlert, Trophy, Globe, Check } from 'lucide-react';
+import { Flame, Play, RotateCcw, Skull, ShieldAlert, Trophy, Globe, Check, AlertTriangle } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -40,7 +41,32 @@ export default function App() {
   const [globalSubmitStatus, setGlobalSubmitStatus] = useState<'idle' | 'submitting' | 'submitted' | 'error'>('idle');
   const [globalSubmittedId, setGlobalSubmittedId] = useState<string | null>(null);
   const [globalSubmitError, setGlobalSubmitError] = useState<string | null>(null);
+  const [showRestartConfirm, setShowRestartConfirm] = useState(false);
+  const restartWasPlayingRef = useRef(false);
+  const [showSlayBanner, setShowSlayBanner] = useState(false);
+  const [slayBannerKey, setSlayBannerKey] = useState(0);
+  const slayTimerRef = useRef<number | null>(null);
   const initialsInputRef = useRef<HTMLInputElement | null>(null);
+
+  const triggerSlayBanner = useCallback(() => {
+    if (slayTimerRef.current) {
+      window.clearTimeout(slayTimerRef.current);
+    }
+    setSlayBannerKey((k) => k + 1);
+    setShowSlayBanner(true);
+    slayTimerRef.current = window.setTimeout(() => {
+      setShowSlayBanner(false);
+      slayTimerRef.current = null;
+    }, 1400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (slayTimerRef.current) {
+        window.clearTimeout(slayTimerRef.current);
+      }
+    };
+  }, []);
 
   // Initialize GameEngine once
   if (!engineRef.current) {
@@ -91,6 +117,19 @@ export default function App() {
   // Keyboard Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Handle Escape on Restart Confirmation overlay
+      if (showRestartConfirm) {
+        if (e.key === 'Escape') {
+          setShowRestartConfirm(false);
+          if (restartWasPlayingRef.current && engine.screen === 'PAUSED') {
+            engine.screen = 'PLAYING';
+            forceUpdate();
+          }
+          restartWasPlayingRef.current = false;
+        }
+        return;
+      }
+
       // Allow typing and pressing Enter to submit inside the initials form without triggering game controls
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
@@ -134,6 +173,7 @@ export default function App() {
           setGlobalSubmittedId(null);
           setGlobalSubmitError(null);
           engine.startGame();
+          triggerSlayBanner();
           forceUpdate();
           return;
         }
@@ -160,7 +200,7 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [engine, forceUpdate, showHighScores, awaitingInitials]);
+  }, [engine, forceUpdate, showHighScores, awaitingInitials, showRestartConfirm, triggerSlayBanner]);
 
   // Main 60FPS Game Loop
   useEffect(() => {
@@ -238,11 +278,46 @@ export default function App() {
   };
 
   const handleStartGame = () => {
+    setShowRestartConfirm(false);
+    restartWasPlayingRef.current = false;
     setGlobalSubmitStatus('idle');
     setGlobalSubmittedId(null);
     setGlobalSubmitError(null);
     engine.startGame();
+    triggerSlayBanner();
     forceUpdate();
+  };
+
+  const handleRequestRestart = () => {
+    if (
+      engine.screen === 'PLAYING' ||
+      engine.screen === 'PAUSED' ||
+      engine.screen === 'STAGE_CLEAR'
+    ) {
+      if (!showRestartConfirm) {
+        restartWasPlayingRef.current = engine.screen === 'PLAYING';
+        if (engine.screen === 'PLAYING') {
+          engine.screen = 'PAUSED';
+          forceUpdate();
+        }
+        setShowRestartConfirm(true);
+      }
+      return;
+    }
+    handleStartGame();
+  };
+
+  const handleCancelRestart = () => {
+    setShowRestartConfirm(false);
+    if (restartWasPlayingRef.current && engine.screen === 'PAUSED') {
+      engine.screen = 'PLAYING';
+      forceUpdate();
+    }
+    restartWasPlayingRef.current = false;
+  };
+
+  const handleConfirmRestart = () => {
+    handleStartGame();
   };
 
   const handleSubmitGlobalScore = async () => {
@@ -294,8 +369,12 @@ export default function App() {
         onToggleVoice={handleToggleVoice}
         isMuted={isMuted}
         onToggleMute={handleToggleMute}
-        onStartGame={handleStartGame}
-        isPlaying={engine.screen === 'PLAYING'}
+        onStartGame={handleRequestRestart}
+        isPlaying={
+          engine.screen === 'PLAYING' ||
+          engine.screen === 'PAUSED' ||
+          engine.screen === 'STAGE_CLEAR'
+        }
       />
 
       {/* 2. Main Game Arena & Cabinet Layout */}
@@ -325,6 +404,26 @@ export default function App() {
             {isCrtEnabled && (
               <div className="absolute inset-0 crt-effect crt-vignette pointer-events-none" />
             )}
+
+            {/* --- Overlay: Run Start "SLAY!" Banner --- */}
+            <AnimatePresence>
+              {showSlayBanner && engine.screen === 'PLAYING' && (
+                <motion.div
+                  key={slayBannerKey}
+                  initial={{ opacity: 0, scale: 0.55 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 1.18 }}
+                  transition={{ duration: 0.25, ease: 'easeOut' }}
+                  className="absolute inset-0 flex items-center justify-center pointer-events-none z-25"
+                >
+                  <div className="w-full py-3 bg-gradient-to-r from-transparent via-red-950/90 to-transparent border-y border-red-500/70 flex items-center justify-center shadow-[0_0_35px_rgba(220,38,38,0.45)]">
+                    <span className="text-6xl sm:text-7xl font-black font-serif tracking-[0.22em] pl-[0.22em] uppercase text-amber-300 drop-shadow-[0_0_24px_rgba(239,68,68,0.95)]">
+                      SLAY!
+                    </span>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* --- Overlay: Title Screen --- */}
             {engine.screen === 'TITLE' && (
@@ -363,7 +462,7 @@ export default function App() {
             )}
 
             {/* --- Overlay: Paused --- */}
-            {engine.screen === 'PAUSED' && (
+            {engine.screen === 'PAUSED' && !showRestartConfirm && (
               <div className="absolute inset-0 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-25">
                 <h2 className="text-2xl font-bold font-serif text-stone-200 tracking-widest uppercase mb-4">
                   DELVE PAUSED
@@ -377,6 +476,46 @@ export default function App() {
                 >
                   RESUME EXPEDITION
                 </button>
+              </div>
+            )}
+
+            {/* --- Overlay: Restart Run Warning --- */}
+            {showRestartConfirm && (
+              <div className="absolute inset-0 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-30">
+                <div className="p-3 bg-amber-950/60 rounded-full border border-amber-500 mb-3 shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                  <AlertTriangle className="w-8 h-8 text-amber-400" />
+                </div>
+                <h2 className="text-2xl font-bold font-serif text-amber-400 tracking-widest uppercase mb-2">
+                  RESTART RUN?
+                </h2>
+                <p className="max-w-xs text-xs text-stone-300 leading-relaxed mb-5">
+                  {engine.score > 0 ? (
+                    <>
+                      Restarting now will wipe your current run of{' '}
+                      <span className="font-mono font-bold text-amber-300 tabular-nums">
+                        {engine.score.toLocaleString()}
+                      </span>{' '}
+                      pts and return you to Depth 1 without posting your initials to the Hall of Sinners.
+                    </>
+                  ) : (
+                    'Restarting now will reset your current expedition back to Depth 1.'
+                  )}
+                </p>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleCancelRestart}
+                    className="px-5 py-2.5 bg-stone-800 hover:bg-stone-700 text-stone-100 font-mono text-xs font-semibold rounded-md uppercase tracking-wider transition-all cursor-pointer"
+                  >
+                    RESUME RUN
+                  </button>
+                  <button
+                    onClick={handleConfirmRestart}
+                    className="px-5 py-2.5 bg-red-600 hover:bg-red-500 text-stone-100 font-mono text-xs font-bold rounded-md uppercase tracking-wider transition-all shadow-lg active:scale-95 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>YES, RESTART</span>
+                  </button>
+                </div>
               </div>
             )}
 
