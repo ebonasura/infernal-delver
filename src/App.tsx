@@ -354,7 +354,7 @@ export default function App() {
   );
 
   const canvasWidth = GRID_COLS * CELL_SIZE; // 576px
-  const canvasHeight = GRID_ROWS * CELL_SIZE; // 648px
+  const canvasHeight = GRID_ROWS * CELL_SIZE; // 576px (1:1)
 
   return (
     <div className="min-h-screen bg-stone-950 text-stone-100 flex flex-col font-sans select-none">
@@ -378,8 +378,8 @@ export default function App() {
       />
 
       {/* 2. Main Game Arena & Cabinet Layout */}
-      <main className="flex-1 flex flex-col items-center justify-center p-2 sm:p-4 md:p-6">
-        <div className="w-full max-w-[580px] bg-stone-900 border-2 border-stone-800 rounded-lg overflow-hidden shadow-2xl flex flex-col">
+      <main className="flex-1 flex flex-col items-center justify-center p-2 sm:p-3 md:p-4">
+        <div className="w-full max-w-[580px] md:max-w-[min(92vw,calc(100dvh-11.5rem),600px)] bg-stone-900 border-2 border-stone-800 rounded-lg overflow-hidden shadow-2xl flex flex-col">
           {/* Arcade HUD Bar */}
           <HudBar
             score={engine.score}
@@ -397,7 +397,7 @@ export default function App() {
               ref={canvasRef}
               width={canvasWidth}
               height={canvasHeight}
-              className="w-full h-full block object-contain aspect-square"
+              className="w-full h-full block"
             />
 
             {/* Optional CRT Retro Screen Filter */}
@@ -659,19 +659,21 @@ export default function App() {
           </div>
 
           {/* Quick Tactical Reminder bar */}
-          <div className="bg-stone-950 px-4 py-2 border-t border-stone-800 flex items-center justify-between text-[11px] text-stone-400 font-mono">
+          <div className="bg-stone-950 px-3 py-1.5 border-t border-stone-800 flex items-center justify-between text-[11px] text-stone-400 font-mono">
             <span className="flex items-center gap-1.5 text-stone-300">
-              <ShieldAlert className="w-3.5 h-3.5 text-orange-400" />
+              <ShieldAlert className="w-3.5 h-3.5 text-orange-400 shrink-0" />
               <span>Crumbling ceiling tremor warning gives 2s to dodge!</span>
             </span>
-            <span className="hidden sm:inline text-stone-500">V: Voice · M: Mute · P: Pause</span>
+            <span className="hidden sm:inline text-stone-500 shrink-0">V: Voice · M: Mute · P: Pause</span>
           </div>
 
           {/* Virtual Controls for Touch & Mobile */}
-          <VirtualControls
-            onDirection={handleVirtualDirection}
-            onFire={handleVirtualFire}
-          />
+          <div className="md:hidden">
+            <VirtualControls
+              onDirection={handleVirtualDirection}
+              onFire={handleVirtualFire}
+            />
+          </div>
         </div>
       </main>
 
